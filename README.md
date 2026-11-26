@@ -15,7 +15,7 @@ Browser storage is origin-specific. To move records from a copy opened as a loca
 - Add a person, then record money you gave or received.
 - A positive balance means the person owes you; a negative balance means you owe them.
 - See contacts and ledger activity together on the dashboard. Search people or select a person to filter the ledger, and remove incorrect entries inline.
-- The floating **Export Excel** button downloads `credit-log.xlsx` directly. Use **Import / Export** in the header to import Excel or CSV, export the workbook, or export entries as CSV.
+- Use **Import / Export** in the header to import Excel or CSV, export an Excel workbook as `credit-log.xlsx`, or export entries as CSV.
 - Excel imports accept workbooks saved or edited in Excel. Records are merged; matching record IDs are not imported twice.
 
 The workbook columns are:
