@@ -1,0 +1,31 @@
+{
+  "id": "./",
+  "name": "Credit Log — Your everyday ledger",
+  "short_name": "Credit Log",
+  "description": "A simple, private credit log for tracking money given and received.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5fafc",
+  "theme_color": "#f5fafc",
+  "icons": [
+    {
+      "src": "./icons/credit-log-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/credit-log-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/credit-log-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5fafc" />
+    <meta name="description" content="A simple, private credit log for tracking money given and received." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/credit-log-192.png" />
+    <link rel="apple-touch-icon" href="./icons/credit-log-192.png" />
+    <title>Credit Log — Your everyday ledger</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./excel.js" defer></script>
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" data-view="overview" aria-label="Credit Log home">
+          <span class="brand-mark">C</span><span>credit log<span class="brand-dot">.</span></span>
+        </a>
+        <p class="side-label">Angh Creditlog</p>
+        <nav class="navigation" aria-label="Main navigation">
+          <button class="nav-link active" type="button" data-view="dashboard"><span>⌂</span>Dashboard</button>
+        </nav>
+        <div class="side-bottom">
+          <div class="privacy-card"><span class="privacy-icon">⌑</span><div><strong>Private by default</strong><br />Your books stay on this device.</div></div>
+          <p class="side-caption">A SIMPLE WAY TO KEEP<br />EVERYTHING IN BALANCE</p>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="mobile-brand"><span class="brand-mark">C</span>credit log<span class="brand-dot">.</span></div>
+          <div class="breadcrumb"><span>My books</span><b>/</b><strong id="section-name">Overview</strong></div>
+          <div class="top-actions">
+            <button class="button button-outline" type="button" data-action="data-menu" aria-haspopup="dialog" aria-controls="data-dialog">Import / Export</button>
+          </div>
+        </header>
+        <section class="content" id="view-root"></section>
+        <footer class="footer"><span>Keep your records clear, keep your day moving.</span><span>Saved on this device · Credit Log</span></footer>
+      </main>
+    </div>
+
+    <button class="floating-export" type="button" data-action="export" aria-label="Download Excel workbook" title="Download Excel workbook"><span aria-hidden="true">↓</span></button>
+
+    <dialog id="party-dialog" class="dialog">
+      <form id="party-form">
+        <div class="dialog-heading"><div><p class="eyebrow">YOUR CONTACTS</p><h2 id="party-title">Add a person</h2></div><button class="close-button" type="button" data-close="party-dialog" aria-label="Close">×</button></div>
+        <input type="hidden" name="id" />
+        <label class="field"><span>Name</span><input name="name" required maxlength="80" placeholder="e.g. Asha Patel" /></label>
+        <div class="form-row">
+          <label class="field"><span>Phone <em>optional</em></span><input name="phone" type="tel" maxlength="24" placeholder="Phone number" /></label>
+          <label class="field"><span>Type</span><select name="type"><option value="Customer">Customer</option><option value="Supplier">Supplier</option><option value="Other">Other</option></select></label>
+        </div>
+        <label class="field"><span>Notes <em>optional</em></span><textarea name="notes" rows="2" maxlength="300" placeholder="A short note"></textarea></label>
+        <div class="dialog-actions"><button class="button button-outline" type="button" data-close="party-dialog">Cancel</button><button class="button button-primary" type="submit">Save person</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="entry-dialog" class="dialog">
+      <form id="entry-form">
+        <div class="dialog-heading"><div><p class="eyebrow">LEDGER ENTRY</p><h2>Record money</h2></div><button class="close-button" type="button" data-close="entry-dialog" aria-label="Close">×</button></div>
+        <label class="field"><span>Person</span><select name="partyId" id="entry-party" required></select></label>
+        <fieldset class="direction-field"><legend>What happened?</legend><label><input type="radio" name="direction" value="given" checked /><span class="direction-option"><b>↑</b> I gave</span></label><label><input type="radio" name="direction" value="received" /><span class="direction-option"><b>↓</b> I received</span></label></fieldset>
+        <div class="form-row">
+          <label class="field"><span>Amount (₹)</span><input name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00" /></label>
+          <label class="field"><span>Date</span><input name="date" type="date" required /></label>
+        </div>
+        <label class="field"><span>Note <em>optional</em></span><input name="note" maxlength="160" placeholder="What was this for?" /></label>
+        <div class="dialog-actions"><button class="button button-outline" type="button" data-close="entry-dialog">Cancel</button><button class="button button-primary" type="submit">Save entry</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="data-dialog" class="dialog data-dialog" aria-labelledby="data-dialog-title">
+      <div class="dialog-heading"><div><p class="eyebrow">YOUR BOOKS</p><h2 id="data-dialog-title">Import / Export</h2></div><button class="close-button" type="button" data-close="data-dialog" aria-label="Close">×</button></div>
+      <p class="data-dialog-description">Move your records in or out of Credit Log.</p>
+      <div class="data-actions">
+        <button class="data-option" type="button" data-action="import"><span class="data-option-icon">↓</span><span class="data-option-copy"><strong>Import Excel or CSV</strong><small>Bring records into your book</small></span><span class="data-option-arrow">→</span></button>
+        <button class="data-option" type="button" data-action="export"><span class="data-option-icon">↑</span><span class="data-option-copy"><strong>Export Excel workbook</strong><small>Download people and entries</small></span><span class="data-option-arrow">→</span></button>
+        <button class="data-option" type="button" data-action="export-csv"><span class="data-option-icon">≡</span><span class="data-option-copy"><strong>Export entries as CSV</strong><small>Download a CSV for spreadsheets</small></span><span class="data-option-arrow">→</span></button>
+      </div>
+    </dialog>
+
+    <input id="import-file" type="file" accept=".xlsx,.csv,text/csv" hidden />
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
