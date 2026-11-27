@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'credit-log-shell-v1';
+const CACHE_NAME = 'credit-log-shell-v8';
 const APP_ASSETS = [
   './',
   './index.html',

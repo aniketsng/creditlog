@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5fafc" />
+    <meta name="theme-color" content="#f7f3e9" />
     <meta name="description" content="A simple, private credit log for tracking money given and received." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -17,24 +17,11 @@
   </head>
   <body>
     <div class="app-shell">
-      <aside class="sidebar">
-        <a class="brand" href="#" data-view="overview" aria-label="Credit Log home">
-          <span class="brand-mark">C</span><span>credit log<span class="brand-dot">.</span></span>
-        </a>
-        <p class="side-label">Angh Creditlog</p>
-        <nav class="navigation" aria-label="Main navigation">
-          <button class="nav-link active" type="button" data-view="dashboard"><span>⌂</span>Dashboard</button>
-        </nav>
-        <div class="side-bottom">
-          <div class="privacy-card"><span class="privacy-icon">⌑</span><div><strong>Private by default</strong><br />Your books stay on this device.</div></div>
-          <p class="side-caption">A SIMPLE WAY TO KEEP<br />EVERYTHING IN BALANCE</p>
-        </div>
-      </aside>
-
       <main class="main">
         <header class="topbar">
-          <div class="mobile-brand"><span class="brand-mark">C</span>credit log<span class="brand-dot">.</span></div>
-          <div class="breadcrumb"><span>My books</span><b>/</b><strong id="section-name">Overview</strong></div>
+          <a class="brand" href="#" data-view="dashboard" aria-label="Credit Log home">
+            <span class="brand-mark">C</span><span>credit log<span class="brand-dot">.</span></span>
+          </a>
           <div class="top-actions">
             <button class="button button-outline" type="button" data-action="data-menu" aria-haspopup="dialog" aria-controls="data-dialog">Import / Export</button>
           </div>
@@ -60,7 +47,8 @@
 
     <dialog id="entry-dialog" class="dialog">
       <form id="entry-form">
-        <div class="dialog-heading"><div><p class="eyebrow">LEDGER ENTRY</p><h2>Record money</h2></div><button class="close-button" type="button" data-close="entry-dialog" aria-label="Close">×</button></div>
+        <div class="dialog-heading"><div><p class="eyebrow">LEDGER ENTRY</p><h2 id="entry-title">Record money</h2></div><button class="close-button" type="button" data-close="entry-dialog" aria-label="Close">×</button></div>
+        <input type="hidden" name="entryId" />
         <label class="field"><span>Person</span><select name="partyId" id="entry-party" required></select></label>
         <fieldset class="direction-field"><legend>What happened?</legend><label><input type="radio" name="direction" value="given" checked /><span class="direction-option"><b>↑</b> I gave</span></label><label><input type="radio" name="direction" value="received" /><span class="direction-option"><b>↓</b> I received</span></label></fieldset>
         <div class="form-row">
@@ -68,7 +56,7 @@
           <label class="field"><span>Date</span><input name="date" type="date" required /></label>
         </div>
         <label class="field"><span>Note <em>optional</em></span><input name="note" maxlength="160" placeholder="What was this for?" /></label>
-        <div class="dialog-actions"><button class="button button-outline" type="button" data-close="entry-dialog">Cancel</button><button class="button button-primary" type="submit">Save entry</button></div>
+        <div class="dialog-actions"><button class="button button-outline" type="button" data-close="entry-dialog">Cancel</button><button class="button button-primary" id="entry-submit" type="submit">Save entry</button></div>
       </form>
     </dialog>
 
@@ -79,7 +67,9 @@
         <button class="data-option" type="button" data-action="import"><span class="data-option-icon">↓</span><span class="data-option-copy"><strong>Import Excel or CSV</strong><small>Bring records into your book</small></span><span class="data-option-arrow">→</span></button>
         <button class="data-option" type="button" data-action="export"><span class="data-option-icon">↑</span><span class="data-option-copy"><strong>Export Excel workbook</strong><small>Download people and entries</small></span><span class="data-option-arrow">→</span></button>
         <button class="data-option" type="button" data-action="export-csv"><span class="data-option-icon">≡</span><span class="data-option-copy"><strong>Export entries as CSV</strong><small>Download a CSV for spreadsheets</small></span><span class="data-option-arrow">→</span></button>
+        <button class="data-option" type="button" data-action="excel-autosave"><span class="data-option-icon">↻</span><span class="data-option-copy"><strong id="excel-autosave-title">Set up Excel auto-save</strong><small id="excel-autosave-status">Choose a workbook to update it automatically</small></span><span class="data-option-arrow">→</span></button>
       </div>
+      <button class="button button-outline button-small excel-autosave-disable" type="button" data-action="disable-excel-autosave" hidden>Turn off Excel auto-save</button>
     </dialog>
 
     <input id="import-file" type="file" accept=".xlsx,.csv,text/csv" hidden />

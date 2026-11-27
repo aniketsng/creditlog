@@ -10,6 +10,12 @@
   const partyDialog = document.querySelector('#party-dialog');
   const entryDialog = document.querySelector('#entry-dialog');
   const dataDialog = document.querySelector('#data-dialog');
+  const settingsDatabaseName = 'credit-log-settings';
+  const settingsStoreName = 'settings';
+  const excelHandleKey = 'auto-save-workbook';
+  let excelFileHandle = null;
+  let excelPermissionState = 'off';
+  let excelWriteQueue = Promise.resolve();
   let toastTimer;
 
   function uid() {
@@ -63,6 +69,7 @@
       const serialized = JSON.stringify({ parties: state.parties, entries: state.entries });
       localStorage.setItem(STORAGE_KEY, serialized);
       persistedData = JSON.parse(serialized);
+      queueExcelAutoSave();
       return true;
     } catch (error) {
       state.parties = persistedData.parties;
@@ -70,6 +77,167 @@
       console.error('Could not save ledger changes.', error);
       toast('Could not save changes in this browser. Check available storage and try again.');
       return false;
+    }
+  }
+
+  function openSettingsDatabase() {
+    if (!window.indexedDB) throw new Error('This browser does not support saved Excel auto-save settings.');
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(settingsDatabaseName, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(settingsStoreName)) {
+          request.result.createObjectStore(settingsStoreName);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open Excel auto-save settings.'));
+      request.onblocked = () => reject(new Error('Excel auto-save settings are blocked by another open app tab.'));
+    });
+  }
+
+  async function settingsRequest(mode, operation) {
+    const database = await openSettingsDatabase();
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = database.transaction(settingsStoreName, mode);
+        const request = operation(transaction.objectStore(settingsStoreName));
+        let result;
+        request.onsuccess = () => { result = request.result; };
+        request.onerror = () => reject(request.error || new Error('Could not access Excel auto-save settings.'));
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = () => reject(transaction.error || new Error('Could not save Excel auto-save settings.'));
+        transaction.onabort = () => reject(transaction.error || new Error('Excel auto-save settings update was cancelled.'));
+      });
+    } finally {
+      database.close();
+    }
+  }
+
+  function updateExcelAutoSaveUi() {
+    const title = document.querySelector('#excel-autosave-title');
+    const status = document.querySelector('#excel-autosave-status');
+    const disableButton = document.querySelector('.excel-autosave-disable');
+    if (!title || !status || !disableButton) return;
+
+    if (!excelFileHandle) {
+      title.textContent = 'Set up Excel auto-save';
+      status.textContent = excelPermissionState === 'error'
+        ? 'Auto-save settings could not be restored'
+        : 'Choose a workbook to update it automatically';
+      disableButton.hidden = true;
+      return;
+    }
+
+    title.textContent = 'Change Excel auto-save file';
+    status.textContent = excelPermissionState === 'ready'
+      ? `Automatically updating ${excelFileHandle.name}`
+      : `Choose this file again to resume updates: ${excelFileHandle.name}`;
+    disableButton.hidden = false;
+  }
+
+  async function restoreExcelAutoSave() {
+    try {
+      excelFileHandle = await settingsRequest('readonly', (store) => store.get(excelHandleKey)) || null;
+      if (excelFileHandle) {
+        const permission = await excelFileHandle.queryPermission({ mode: 'readwrite' });
+        excelPermissionState = permission === 'granted' ? 'ready' : 'needs-permission';
+      }
+    } catch (error) {
+      console.error('Could not restore Excel auto-save settings.', error);
+      excelPermissionState = 'error';
+    }
+    updateExcelAutoSaveUi();
+  }
+
+  async function writeExcelWorkbook(fileHandle, data) {
+    const permission = await fileHandle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') throw new Error('File access is no longer allowed. Choose the workbook again from Import / Export.');
+    const bytes = window.creditLogExcel.createWorkbook(data);
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(bytes);
+      await writable.close();
+    } catch (error) {
+      try {
+        await writable.abort();
+      } catch (abortError) {
+        console.error('Could not cancel an incomplete Excel file update.', abortError);
+      }
+      throw error;
+    }
+  }
+
+  function queueExcelAutoSave() {
+    if (!excelFileHandle) return;
+    const fileHandle = excelFileHandle;
+    const data = {
+      parties: state.parties.map((party) => ({ ...party })),
+      entries: state.entries.map((entry) => ({ ...entry }))
+    };
+    excelWriteQueue = excelWriteQueue.then(() => writeExcelWorkbook(fileHandle, data)).then(
+      () => {
+        if (fileHandle !== excelFileHandle) return;
+        excelPermissionState = 'ready';
+        updateExcelAutoSaveUi();
+      },
+      (error) => {
+        if (fileHandle !== excelFileHandle) return;
+        console.error('Excel auto-save failed.', error);
+        excelPermissionState = 'needs-permission';
+        updateExcelAutoSaveUi();
+        toast(`Saved in Credit Log, but Excel auto-save failed: ${error.message}`);
+      }
+    );
+  }
+
+  async function setupExcelAutoSave() {
+    if (!window.isSecureContext || typeof window.showSaveFilePicker !== 'function') {
+      toast('Excel auto-save needs a supported browser on localhost or HTTPS. Your records will still save in Credit Log.');
+      return;
+    }
+    try {
+      const fileHandle = await window.showSaveFilePicker({
+        suggestedName: 'credit-log.xlsx',
+        types: [{
+          description: 'Excel workbook',
+          accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] }
+        }]
+      });
+      if (!confirm(`Credit Log will replace the contents of "${fileHandle.name}" with its people and entries. Continue?`)) return;
+      await excelWriteQueue;
+      const data = {
+        parties: state.parties.map((party) => ({ ...party })),
+        entries: state.entries.map((entry) => ({ ...entry }))
+      };
+      await writeExcelWorkbook(fileHandle, data);
+      await settingsRequest('readwrite', (store) => store.put(fileHandle, excelHandleKey));
+      excelFileHandle = fileHandle;
+      excelPermissionState = 'ready';
+      updateExcelAutoSaveUi();
+      toast(`Excel auto-save is on for ${fileHandle.name}.`);
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      console.error('Could not set up Excel auto-save.', error);
+      toast(`Could not set up Excel auto-save: ${error.message}`);
+    }
+  }
+
+  async function disableExcelAutoSave() {
+    const previousHandle = excelFileHandle;
+    excelFileHandle = null;
+    updateExcelAutoSaveUi();
+    try {
+      await excelWriteQueue;
+      await settingsRequest('readwrite', (store) => store.delete(excelHandleKey));
+      excelPermissionState = 'off';
+      updateExcelAutoSaveUi();
+      toast('Excel auto-save turned off.');
+    } catch (error) {
+      excelFileHandle = previousHandle;
+      excelPermissionState = 'ready';
+      updateExcelAutoSaveUi();
+      console.error('Could not turn off Excel auto-save.', error);
+      toast(`Could not turn off Excel auto-save: ${error.message}`);
     }
   }
 
@@ -96,23 +264,13 @@
     return `<span class="avatar ${party.type === 'Supplier' ? 'alt' : ''}">${escapeHtml(initials || '?')}</span>`;
   }
 
-  function entryMarkup(entry) {
-    const party = state.parties.find((item) => item.id === entry.partyId);
-    const isGiven = entry.direction === 'given';
-    return `<div class="entry-row">
-      <span class="entry-mark ${isGiven ? 'given' : 'received'}">${isGiven ? '↑' : '↓'}</span>
-      <div class="row-copy"><strong>${escapeHtml(party?.name || 'Unknown person')}</strong><small>${isGiven ? 'You gave' : 'You received'} · ${dateLabel(entry.date)}${entry.note ? ` · ${escapeHtml(entry.note)}` : ''}</small></div>
-      <span class="entry-amount ${isGiven ? 'negative' : 'positive'}">${isGiven ? '−' : '+'}${money(entry.amount)}</span>
-      <button class="entry-remove" type="button" data-action="delete-entry" data-id="${escapeHtml(entry.id)}" aria-label="Delete ledger entry">×</button>
-    </div>`;
-  }
-
   function partyCard(party) {
     const balance = partyBalance(party.id);
-    const entryCount = state.entries.filter((entry) => entry.partyId === party.id).length;
+    const entries = partyEntries(party.id);
+    const entryCount = entries.length;
     return `<article class="party-card">
       <div class="party-card-main-row">
-        <button class="party-card-main" type="button" data-action="open-party" data-id="${escapeHtml(party.id)}" aria-label="Show ${escapeHtml(party.name)} ledger entries">
+        <button class="party-card-main" type="button" data-action="open-party" data-id="${escapeHtml(party.id)}" aria-label="Open ${escapeHtml(party.name)} details">
           ${avatar(party)}<span class="row-copy"><strong>${escapeHtml(party.name)}</strong><small>${escapeHtml(party.type || 'Customer')}${party.phone ? ` · ${escapeHtml(party.phone)}` : ''}</small></span>
         </button>
         <span class="balance">${signedBalance(balance)}</span>
@@ -142,30 +300,54 @@
     const people = [...state.parties]
       .filter((party) => `${party.name} ${party.phone || ''} ${party.type || ''}`.toLocaleLowerCase().includes(query))
       .sort((a, b) => Math.abs(partyBalance(b.id)) - Math.abs(partyBalance(a.id)));
-    const recent = [...state.entries]
-      .filter((entry) => !state.selectedPartyId || entry.partyId === state.selectedPartyId)
-      .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
-    const selectedParty = state.parties.find((party) => party.id === state.selectedPartyId);
-    root.innerHTML = `<div class="page-heading" id="page-top"><div><p class="eyebrow">YOUR BUSINESS AT A GLANCE</p><h1>Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}.</h1><p class="page-description">${dateFormat.format(new Date())} · Your people and ledgers, all together.</p></div><button class="button button-primary" type="button" data-action="add-entry">＋ Record money</button></div>
+    root.innerHTML = `<div class="page-heading" id="page-top"><div><p class="eyebrow">YOUR BUSINESS AT A GLANCE</p><h1>Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}.</h1><p class="page-description">${dateFormat.format(new Date())} · Your people and balances, all together.</p></div></div>
       <div class="summary-grid">
         <article class="summary-card primary"><div class="summary-label">People owe you <span class="summary-icon">↑</span></div><div class="summary-value">${money(totals.receive)}</div><div class="summary-foot">Total balance to receive</div></article>
         <article class="summary-card"><div class="summary-label">You owe <span class="summary-icon out">↓</span></div><div class="summary-value">${money(totals.pay)}</div><div class="summary-foot">Total balance to pay</div></article>
-        <article class="summary-card"><div class="summary-label">People in your book <span class="summary-icon">♧</span></div><div class="summary-value">${state.parties.length}</div><div class="summary-foot">${state.entries.length} entries recorded</div></article>
       </div>
       <div class="dashboard-grid">
-        <section class="panel" id="entries-section"><div class="panel-heading"><div><h2>${selectedParty ? `${escapeHtml(selectedParty.name)} ledger` : 'Ledger activity'}</h2><p>${recent.length} ${recent.length === 1 ? 'entry' : 'entries'}${selectedParty ? ' for this person' : ' · newest first'}</p></div><select class="filter-select" id="entry-filter" aria-label="Filter ledger entries by person"><option value="">All people</option>${state.parties.map((party) => `<option value="${escapeHtml(party.id)}" ${party.id === state.selectedPartyId ? 'selected' : ''}>${escapeHtml(party.name)}</option>`).join('')}</select></div>
-          ${recent.length ? recent.map((entry) => entryMarkup(entry)).join('') : showEmpty('↗', selectedParty ? 'No entries for this person' : 'Nothing recorded yet', selectedParty ? 'Choose another person or show all ledger entries.' : 'Add a person and record money given or received.', selectedParty ? 'Show everyone' : 'Add a person', selectedParty ? 'clear-filter' : 'add-party')}
+        <section class="panel" id="people-section">
+          <div class="people-tools"><label class="search-box">⌕<input id="party-search" value="${escapeHtml(state.query)}" placeholder="Search people" aria-label="Search people" /></label></div>
+          ${people.length ? `<div class="people-list">${people.map(partyCard).join('')}</div>` : showEmpty(state.parties.length ? '⌕' : '♧', state.parties.length ? 'No matches' : 'Your list is empty', state.parties.length ? 'Try another name or phone number.' : 'Add customers, suppliers, or anyone you keep a balance with.', '', '')}
         </section>
-        <section class="panel" id="people-section"><div class="panel-heading"><div><h2>People</h2><p>Every contact and current balance</p></div><button class="button button-primary button-small" type="button" data-action="add-party">＋ Add person</button></div>
-          <div class="people-tools"><label class="search-box">⌕<input id="party-search" value="${escapeHtml(state.query)}" placeholder="Search people" aria-label="Search people" /></label><span>${people.length} of ${state.parties.length}</span></div>
-          ${people.length ? `<div class="people-list">${people.map(partyCard).join('')}</div>` : showEmpty(state.parties.length ? '⌕' : '♧', state.parties.length ? 'No matches' : 'Your list is empty', state.parties.length ? 'Try another name or phone number.' : 'Add customers, suppliers, or anyone you keep a balance with.', state.parties.length ? '' : 'Add a person', state.parties.length ? '' : 'add-party')}
-        </section>
-      </div>`;
+      </div>
+      <button class="floating-add" type="button" data-action="add-party" aria-label="Add person" title="Add person"><span aria-hidden="true">+</span></button>`;
+  }
+
+  function renderPartyDetail(party) {
+    const balance = partyBalance(party.id);
+    const entries = partyEntries(party.id);
+    root.innerHTML = `<div class="page-heading" id="page-top">
+        <div><p class="eyebrow">PERSON DETAILS</p><h1>${escapeHtml(party.name)}</h1><p class="page-description">${escapeHtml(party.type || 'Customer')}${party.phone ? ` · ${escapeHtml(party.phone)}` : ''}</p></div>
+        <button class="button button-outline" type="button" data-action="back-to-people">← Back to people</button>
+      </div>
+      <section class="detail-summary">
+        ${avatar(party)}
+        <div class="row-copy"><strong>Current balance</strong><small>${balance > 0 ? 'This person owes you' : balance < 0 ? 'You owe this person' : 'Settled'}</small></div>
+        <span class="balance">${signedBalance(balance)}</span>
+        <div class="detail-actions"><button class="button button-outline" type="button" data-action="edit-party" data-id="${escapeHtml(party.id)}">Edit person</button></div>
+      </section>
+      <section class="panel" id="person-entries">
+        <div class="panel-heading"><div><h2>In / out entries</h2><p>${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}</p></div><button class="button button-primary button-small" type="button" data-action="add-entry">＋ Add entry</button></div>
+        <div class="party-ledger" aria-label="${escapeHtml(party.name)} entries">
+          ${entries.length ? entries.map((entry) => {
+            const isGiven = entry.direction === 'given';
+            return `<div class="party-ledger-entry">
+              <span class="entry-badge ${isGiven ? 'given' : 'received'}">${isGiven ? 'Out' : 'In'}</span>
+              <span class="party-ledger-copy"><strong>${dateLabel(entry.date)}</strong>${entry.note ? `<small>${escapeHtml(entry.note)}</small>` : ''}</span>
+              <span class="entry-amount ${isGiven ? 'negative' : 'positive'}">${isGiven ? '−' : '+'}${money(entry.amount)}</span>
+              <button class="entry-edit" type="button" data-action="edit-entry" data-id="${escapeHtml(entry.id)}" aria-label="Edit entry" title="Edit entry">✎</button>
+              <button class="entry-remove" type="button" data-action="delete-entry" data-id="${escapeHtml(entry.id)}" aria-label="Delete entry">×</button>
+            </div>`;
+          }).join('') : '<p class="party-ledger-empty">No entries for this person yet.</p>'}
+        </div>
+      </section>`;
   }
 
   function render() {
-    document.querySelector('#section-name').textContent = 'Dashboard';
-    renderOverview();
+    const selectedParty = state.parties.find((party) => party.id === state.selectedPartyId);
+    if (selectedParty) renderPartyDetail(selectedParty);
+    else renderOverview();
   }
 
   function openPartyDialog(party = null) {
@@ -180,7 +362,7 @@
     partyDialog.showModal();
   }
 
-  function openEntryDialog() {
+  function openEntryDialog(entry = null) {
     if (!state.parties.length) {
       toast('Add a person before recording a ledger entry.');
       openPartyDialog();
@@ -190,10 +372,17 @@
     select.innerHTML = state.parties.map((party) => `<option value="${escapeHtml(party.id)}">${escapeHtml(party.name)}</option>`).join('');
     const form = document.querySelector('#entry-form');
     form.reset();
-    select.value = state.parties.some((party) => party.id === state.selectedPartyId)
-      ? state.selectedPartyId
+    const partyId = entry?.partyId || state.selectedPartyId;
+    select.value = state.parties.some((party) => party.id === partyId)
+      ? partyId
       : state.parties[0].id;
-    form.elements.date.value = todayValue();
+    form.elements.entryId.value = entry?.id || '';
+    form.elements.direction.value = entry?.direction || 'given';
+    form.elements.amount.value = entry ? String(entry.amount) : '';
+    form.elements.date.value = entry?.date || todayValue();
+    form.elements.note.value = entry?.note || '';
+    document.querySelector('#entry-title').textContent = entry ? 'Update entry' : 'Record money';
+    document.querySelector('#entry-submit').textContent = entry ? 'Update entry' : 'Save entry';
     entryDialog.showModal();
   }
 
@@ -412,12 +601,17 @@
     else if (action === 'open-party') {
       state.selectedPartyId = id;
       render();
-      scrollToSection('#entries-section');
-    } else if (action === 'clear-filter') {
+      scrollToSection('#page-top');
+    } else if (action === 'back-to-people') {
       state.selectedPartyId = null;
       render();
-      scrollToSection('#entries-section');
+      scrollToSection('#people-section');
     } else if (action === 'edit-party') openPartyDialog(state.parties.find((party) => party.id === id));
+    else if (action === 'edit-entry') {
+      const entry = state.entries.find((item) => item.id === id);
+      if (!entry) { toast('That entry could not be found.'); return; }
+      openEntryDialog(entry);
+    }
     else if (action === 'delete-party') {
       const party = state.parties.find((item) => item.id === id);
       if (!party || !confirm(`Delete ${party.name} and all ${partyEntries(id).length} of its ledger entries?`)) return;
@@ -434,7 +628,15 @@
       if (!save()) return;
       render();
       toast('Ledger entry deleted.');
-    } else if (action === 'data-menu') dataDialog.showModal();
+    } else if (action === 'data-menu') {
+      updateExcelAutoSaveUi();
+      dataDialog.showModal();
+    } else if (action === 'excel-autosave') {
+      dataDialog.close();
+      void setupExcelAutoSave();
+    } else if (action === 'disable-excel-autosave') {
+      void disableExcelAutoSave();
+    }
     else if (action === 'import') {
       dataDialog.close();
       document.querySelector('#import-file').click();
@@ -486,34 +688,40 @@
     else state.parties.push(party);
     if (!save()) return;
     partyDialog.close();
-    state.selectedPartyId = null;
+    state.selectedPartyId = existing ? id : null;
     render();
-    scrollToSection('#people-section');
+    if (!existing) scrollToSection('#people-section');
     toast(existing ? 'Person details updated.' : 'Person added to your book.');
   });
 
   document.querySelector('#entry-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const entryId = String(data.get('entryId') || '');
+    const existing = state.entries.find((entry) => entry.id === entryId);
+    if (entryId && !existing) { toast('That entry no longer exists.'); return; }
     const amount = Number(data.get('amount'));
     if (!Number.isFinite(amount) || amount <= 0) { toast('Enter an amount greater than zero.'); return; }
     const date = String(data.get('date') || '');
     if (!date) { toast('Choose a date for this entry.'); return; }
-    state.entries.push({
-      id: uid(),
-      partyId: String(data.get('partyId')),
+    const partyId = String(data.get('partyId'));
+    const entry = {
+      id: existing?.id || uid(),
+      partyId,
       direction: String(data.get('direction')),
       amount: Math.round(amount * 100) / 100,
       date,
       note: String(data.get('note') || '').trim(),
-      createdAt: new Date().toISOString()
-    });
+      createdAt: existing?.createdAt || new Date().toISOString()
+    };
+    if (existing) state.entries = state.entries.map((item) => item.id === entryId ? entry : item);
+    else state.entries.push(entry);
     if (!save()) return;
     entryDialog.close();
-    state.selectedPartyId = String(data.get('partyId'));
+    state.selectedPartyId = partyId;
     render();
-    scrollToSection('#entries-section');
-    toast('Ledger entry saved.');
+    scrollToSection('#person-entries');
+    toast(existing ? 'Ledger entry updated.' : 'Ledger entry saved.');
   });
 
   document.querySelector('#import-file').addEventListener('change', (event) => importFile(event.currentTarget.files[0]));
@@ -527,16 +735,9 @@
       input.setSelectionRange(cursor, cursor);
     }
   });
-  document.querySelector('#view-root').addEventListener('change', (event) => {
-    if (event.target.id === 'entry-filter') {
-      state.selectedPartyId = event.target.value;
-      render();
-      scrollToSection('#entries-section');
-    }
-  });
-
   load();
   render();
+  void restoreExcelAutoSave();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => {
